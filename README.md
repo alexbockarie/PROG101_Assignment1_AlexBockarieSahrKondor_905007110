@@ -11,7 +11,7 @@ It checks eligibility, scores business readiness with clear rules, and recommend
 |---|---|
 | **Student** | Alex Bockarie Sahr Kondor |
 | **Student ID** | 905007110 |
-| **Examiner** | Elijah Fullah |
+| **Examiner** | Mr Julius Laggah |
 | **Assignment title** | Designing Logical Solutions for Sierra Leone Community Challenges |
 
 ---
