@@ -1,0 +1,237 @@
+PROGRAM SmallBizConnect
+
+  // ---------- CONSTANTS ----------
+  CONSTANT MIN_AGE = 18
+  CONSTANT YOUTH_MAX_AGE = 35
+  CONSTANT MIN_TRADING_MONTHS = 3
+  CONSTANT MAX_LOAN = 10000               // Leones (NLe)
+  CONSTANT APPROVE_SCORE = 70
+  CONSTANT REFER_SCORE = 40
+  CONSTANT MAX_ATTEMPTS = 3
+  CONSTANT CRITERIA_COUNT = 6
+  CONSTANT criteriaPoints = [20, 20, 20, 10, 10, 20]
+
+  // ---------- VARIABLES ----------
+  DECLARE totalApplicants, approvedCount, referredCount AS Integer
+  DECLARE declinedCount, ineligibleCount AS Integer
+  DECLARE totalLoanApproved AS Decimal
+  DECLARE answer, status AS String
+  DECLARE score AS Integer
+  DECLARE applicant, eligibility AS Record
+  DECLARE support AS List of String
+
+  SET totalApplicants, approvedCount, referredCount, declinedCount, ineligibleCount = 0
+  SET totalLoanApproved = 0
+
+  REPEAT
+      SET applicant = getApplicantDetails()
+
+      IF applicant IS NOT EMPTY THEN
+          SET totalApplicants = totalApplicants + 1
+          SET eligibility = checkEligibility(applicant)
+
+          IF eligibility.isEligible = TRUE THEN
+              SET score = calculateScore(applicant)
+              SET status = decideOutcome(score)
+              SET support = matchSupport(applicant, status)
+
+              IF status = "APPROVED" THEN
+                  SET approvedCount = approvedCount + 1
+                  SET totalLoanApproved = totalLoanApproved + applicant.requestedLoan
+              ELSE IF status = "REFERRED" THEN
+                  SET referredCount = referredCount + 1
+              ELSE
+                  SET declinedCount = declinedCount + 1
+              END IF
+
+              CALL displayResult(applicant, score, status, support)
+          ELSE
+              SET status = "INELIGIBLE"
+              SET ineligibleCount = ineligibleCount + 1
+              DISPLAY "Sorry, you are not eligible yet because:"
+              FOR EACH reason IN eligibility.reasons
+                  DISPLAY "- " + reason
+              END FOR
+          END IF
+
+          CALL saveRecord(applicant, status)
+      ELSE
+          DISPLAY "Too many invalid entries. Please ask an officer for help."
+      END IF
+
+      INPUT answer      // "Another applicant? (Y/N)"
+  UNTIL answer = "N" OR answer = "n"
+
+  CALL generateReport(totalApplicants, approvedCount, referredCount,
+                      declinedCount, ineligibleCount, totalLoanApproved)
+END PROGRAM
+
+
+// =====================================================
+// MODULE 1: INPUT AND VALIDATION
+// =====================================================
+FUNCTION getApplicantDetails() RETURNS Record
+    DECLARE attempts AS Integer = 0
+    DECLARE valid AS Boolean = FALSE
+    DECLARE applicant AS Record
+
+    WHILE attempts < MAX_ATTEMPTS AND valid = FALSE
+        INPUT applicant.name, applicant.age, applicant.gender
+        INPUT applicant.businessType, applicant.hasValidID
+        INPUT applicant.tradingMonths, applicant.monthlyProfit
+        INPUT applicant.employeeCount, applicant.hasBusinessPlan
+        INPUT applicant.keepsRecords, applicant.requestedLoan
+
+        SET applicant.isWomanOrYouthLed = (applicant.gender = "F") OR (applicant.age <= YOUTH_MAX_AGE)
+        SET valid = validateInput(applicant)
+        SET attempts = attempts + 1
+    END WHILE
+
+    IF valid = TRUE THEN
+        RETURN applicant
+    ELSE
+        RETURN EMPTY
+    END IF
+END FUNCTION
+
+FUNCTION validateInput(applicant) RETURNS Boolean
+    DECLARE ok AS Boolean = TRUE
+
+    IF applicant.name = "" THEN
+        DISPLAY "Name cannot be empty."
+        SET ok = FALSE
+    END IF
+    IF applicant.age < 1 OR applicant.age > 120 THEN
+        DISPLAY "Please enter a realistic age."
+        SET ok = FALSE
+    END IF
+    IF applicant.tradingMonths < 0 OR applicant.monthlyProfit < 0 THEN
+        DISPLAY "Trading months and profit cannot be negative."
+        SET ok = FALSE
+    END IF
+    IF applicant.requestedLoan < 0 OR applicant.requestedLoan > MAX_LOAN THEN
+        DISPLAY "Loan request must be between 0 and " + MAX_LOAN
+        SET ok = FALSE
+    END IF
+
+    RETURN ok
+END FUNCTION
+
+
+// =====================================================
+// MODULE 2: ELIGIBILITY CHECKING
+// =====================================================
+FUNCTION checkEligibility(applicant) RETURNS Record
+    DECLARE isEligible AS Boolean = TRUE
+    DECLARE reasons AS List of String = EMPTY
+
+    IF applicant.age < MIN_AGE THEN
+        SET isEligible = FALSE
+        ADD "Applicant must be at least " + MIN_AGE + " years old" TO reasons
+    END IF
+    IF applicant.hasValidID = FALSE THEN
+        SET isEligible = FALSE
+        ADD "A valid ID is required" TO reasons
+    END IF
+    IF applicant.tradingMonths < MIN_TRADING_MONTHS THEN
+        SET isEligible = FALSE
+        ADD "Business must have traded for at least " + MIN_TRADING_MONTHS + " months" TO reasons
+    END IF
+
+    RETURN (isEligible, reasons)
+END FUNCTION
+
+
+// =====================================================
+// MODULE 3: SCORING AND DECISION
+// =====================================================
+FUNCTION calculateScore(applicant) RETURNS Integer
+    DECLARE score AS Integer = 0
+    DECLARE criteriaMet AS Array[1..CRITERIA_COUNT] OF Boolean
+
+    SET criteriaMet[1] = applicant.hasBusinessPlan
+    SET criteriaMet[2] = applicant.keepsRecords
+    SET criteriaMet[3] = (applicant.tradingMonths >= 6)
+    SET criteriaMet[4] = (applicant.employeeCount >= 1)
+    SET criteriaMet[5] = applicant.isWomanOrYouthLed
+    SET criteriaMet[6] = (applicant.monthlyProfit * 3 >= applicant.requestedLoan)
+
+    FOR i = 1 TO CRITERIA_COUNT
+        IF criteriaMet[i] = TRUE THEN
+            SET score = score + criteriaPoints[i]
+        END IF
+    END FOR
+
+    RETURN score
+END FUNCTION
+
+FUNCTION decideOutcome(score) RETURNS String
+    IF score >= APPROVE_SCORE THEN
+        RETURN "APPROVED"
+    ELSE IF score >= REFER_SCORE THEN
+        RETURN "REFERRED"
+    ELSE
+        RETURN "DECLINED"
+    END IF
+END FUNCTION
+
+
+// =====================================================
+// MODULE 4: SUPPORT MATCHING
+// =====================================================
+FUNCTION matchSupport(applicant, status) RETURNS List of String
+    DECLARE support AS List of String = EMPTY
+
+    IF status = "APPROVED" THEN
+        ADD "Microloan of NLe " + applicant.requestedLoan TO support
+        ADD "3-month mentorship with a local business adviser" TO support
+    ELSE IF status = "REFERRED" THEN
+        ADD "Business skills workshop, then re-apply after 3 months" TO support
+    ELSE
+        ADD "Free learning resources and a community advice session" TO support
+    END IF
+
+    IF applicant.keepsRecords = FALSE THEN
+        ADD "Record-keeping training" TO support
+    END IF
+    IF applicant.hasBusinessPlan = FALSE THEN
+        ADD "Business plan clinic" TO support
+    END IF
+
+    RETURN support
+END FUNCTION
+
+PROCEDURE displayResult(applicant, score, status, support)
+    DISPLAY "Applicant: " + applicant.name
+    DISPLAY "Readiness score: " + score + " / 100"
+    DISPLAY "Outcome: " + status
+    DISPLAY "Recommended support:"
+    FOR EACH item IN support
+        DISPLAY "- " + item
+    END FOR
+END PROCEDURE
+
+
+// =====================================================
+// MODULE 5: RECORDS AND REPORTING
+// =====================================================
+PROCEDURE saveRecord(applicant, status)
+    APPEND applicant.name, applicant.businessType, status TO "applications" list
+END PROCEDURE
+
+PROCEDURE generateReport(total, approved, referred, declined, ineligible, loanTotal)
+    DECLARE approvalRate AS Decimal = 0
+
+    IF total > 0 THEN
+        SET approvalRate = (approved / total) * 100
+    END IF
+
+    DISPLAY "===== SUMMARY REPORT ====="
+    DISPLAY "Total applicants:   " + total
+    DISPLAY "Approved:           " + approved
+    DISPLAY "Referred:           " + referred
+    DISPLAY "Declined:           " + declined
+    DISPLAY "Not eligible:       " + ineligible
+    DISPLAY "Approval rate:      " + approvalRate + "%"
+    DISPLAY "Total loans approved: NLe " + loanTotal
+END PROCEDURE
